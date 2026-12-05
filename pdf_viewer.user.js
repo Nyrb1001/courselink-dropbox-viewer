@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CourseLink Quiz Grading PDF Viewer Only
 // @namespace    https://github.com/Nyrb1001/courselink-dropbox-viewer
-// @version      1.4
+// @version      1.5
 // @description  Renders attached quiz PDFs in a movable, resizable floating window with Snap Left/Right and multi-PDF support
 // @downloadURL  https://raw.githubusercontent.com/Nyrb1001/courselink-dropbox-viewer/main/pdf_viewer.user.js
 // @updateURL    https://raw.githubusercontent.com/Nyrb1001/courselink-dropbox-viewer/main/pdf_viewer.user.js
@@ -145,6 +145,9 @@
     function queryShadowAll(selector, root = document) {
         let results = [];
         try {
+            if (root.shadowRoot) {
+                results.push(...queryShadowAll(selector, root.shadowRoot));
+            }
             results.push(...root.querySelectorAll(selector));
             const allElements = root.querySelectorAll('*');
             for (const el of allElements) {
@@ -549,12 +552,17 @@
         const buttons = queryShadowAll('button.d2l-collapsible-panel-opener', root);
         if (buttons.length === 0) return false;
 
+        let allReady = true;
         for (const btn of buttons) {
+            if (btn.disabled) {
+                allReady = false;
+                continue;
+            }
             if (btn.getAttribute('aria-expanded') === 'false') {
                 btn.click();
             }
         }
-        return true;
+        return allReady;
     }
 
     function scrollElementToTopOfPane(target) {
