@@ -1,8 +1,10 @@
 // ==UserScript==
 // @name         CourseLink Dropbox .py & .png Multi-Viewer + Runner + AI Check
 // @namespace    http://tampermonkey.net/
-// @version      9.9
+// @version      9.9.1
 // @description  Hardened multi-viewer with pre-warmed Pyodide Worker, local relay health probe, resizable console, and starter-template AI diffing
+// @downloadURL  https://raw.githubusercontent.com/Nyrb1001/courselink-dropbox-viewer/main/courselink_dropbox_viewer.user.js
+// @updateURL    https://raw.githubusercontent.com/Nyrb1001/courselink-dropbox-viewer/main/courselink_dropbox_viewer.user.js
 // @match        https://courselink.uoguelph.ca/d2l/*
 // @require      https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js
 // @grant        GM_addStyle

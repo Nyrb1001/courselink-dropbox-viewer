@@ -7,3 +7,6 @@ desktop.ini
 # Logs & temporary files
 *.log
 *.tmp
+
+# Local AI agent onboarding briefs
+antigravity_agent_onboarding_brief*.md
