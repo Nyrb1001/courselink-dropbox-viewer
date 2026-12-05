@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CourseLink Quiz Grading PDF Viewer Only
 // @namespace    https://github.com/Nyrb1001/courselink-dropbox-viewer
-// @version      1.3
+// @version      1.4
 // @description  Renders attached quiz PDFs in a movable, resizable floating window with Snap Left/Right and multi-PDF support
 // @downloadURL  https://raw.githubusercontent.com/Nyrb1001/courselink-dropbox-viewer/main/pdf_viewer.user.js
 // @updateURL    https://raw.githubusercontent.com/Nyrb1001/courselink-dropbox-viewer/main/pdf_viewer.user.js
@@ -27,6 +27,7 @@
     let lastAttemptSignature = '';
     let lastRubricScrollKey = '';
     let lastRubricNode = null;
+    let hasExpandedCurrentRubric = false;
     let rubricScrollTimers = [];
     let currentScale = 1.35;
     let currentPdfList = [];
@@ -543,6 +544,19 @@
         return parts.join('|');
     }
 
+    function expandRubricPanels(root) {
+        if (!root) return false;
+        const buttons = queryShadowAll('button.d2l-collapsible-panel-opener', root);
+        if (buttons.length === 0) return false;
+
+        for (const btn of buttons) {
+            if (btn.getAttribute('aria-expanded') === 'false') {
+                btn.click();
+            }
+        }
+        return true;
+    }
+
     function scrollElementToTopOfPane(target) {
         if (!target || !target.isConnected) return;
         try {
@@ -562,8 +576,10 @@
 
         lastRubricScrollKey = key;
         lastRubricNode = rubricTarget;
+        hasExpandedCurrentRubric = false;
 
         cancelPendingRubricScrolls();
+        hasExpandedCurrentRubric = expandRubricPanels(rubricTarget);
         scrollElementToTopOfPane(rubricTarget);
 
         // Re-align once async Brightspace content above the rubric finishes expanding
@@ -572,6 +588,9 @@
             const timerId = setTimeout(() => {
                 if (document.hidden) return;
                 const currentTarget = findRubricScrollTarget() || rubricTarget;
+                if (!hasExpandedCurrentRubric) {
+                    hasExpandedCurrentRubric = expandRubricPanels(currentTarget);
+                }
                 scrollElementToTopOfPane(currentTarget);
             }, delay);
             rubricScrollTimers.push(timerId);
