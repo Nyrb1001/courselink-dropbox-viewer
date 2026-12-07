@@ -1,7 +1,10 @@
 // ==UserScript==
 // @name         CourseLink Quiz Grading PDF, Written Answer & Grade Mirror
+// @namespace    https://github.com/Nyrb1001/courselink-dropbox-viewer
 // @version      1.2
 // @description  A helper for grading CourseLink quizzes: renders attached PDFs, images & text files, mirrors manual grade boxes, and syncs question feedback
+// @downloadURL  https://raw.githubusercontent.com/Nyrb1001/courselink-dropbox-viewer/main/courselink_pdf_grader_viewer.user.js
+// @updateURL    https://raw.githubusercontent.com/Nyrb1001/courselink-dropbox-viewer/main/courselink_pdf_grader_viewer.user.js
 // @match        https://courselink.uoguelph.ca/d2l/lms/quizzing/*
 // @match        https://courselink.uoguelph.ca/d2l/le/*
 // @match        https://courselink.uoguelph.ca/d2l/*

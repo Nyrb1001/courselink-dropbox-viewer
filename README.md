@@ -1,8 +1,12 @@
 # CourseLink grading scripts
 
-I put together a couple of small browser scripts to make grading on CourseLink less painful. One opens attached student PDFs in a floating window during quiz grading and automatically expands and scrolls down to the rubric; the other lets you view `.py` and `.png` dropbox submissions without downloading every file one by one.
+I put together a few small browser scripts to make grading on CourseLink less painful:
 
-Both run through Violentmonkey, a free browser extension. Setup takes about two minutes.
+- **Quiz PDF viewer and rubric auto-scroll (`pdf_viewer.user.js`):** Opens attached student PDFs in a floating window during quiz grading and automatically expands and scrolls down to the rubric.
+- **PHYS\*1080 quiz grader (`courselink_pdf_grader_viewer.user.js`):** Opens attached PDFs, images, and text/code files in a floating window alongside mirrored manual grade boxes, written answers, and live-synced question feedback.
+- **Dropbox `.py` and `.png` viewer (`courselink_dropbox_viewer.user.js`):** Lets you inspect `.py` and `.png` dropbox submissions without downloading every file one by one.
+
+All three run through Violentmonkey, a free browser extension. Setup takes about two minutes.
 
 ## Installing Violentmonkey
 
@@ -18,9 +22,12 @@ One quick extra step if you use Chrome, Edge, or Brave: recent Chromium versions
 Once Violentmonkey is installed, open whichever link you need in your browser. Violentmonkey will catch the link and open an install screen. Click "Confirm installation" and you're done.
 
 - Quiz PDF viewer and rubric auto-scroll: https://raw.githubusercontent.com/Nyrb1001/courselink-dropbox-viewer/main/pdf_viewer.user.js
+- PHYS\*1080 quiz PDF/file viewer, written answers & grade mirror: https://raw.githubusercontent.com/Nyrb1001/courselink-dropbox-viewer/main/courselink_pdf_grader_viewer.user.js
 - Dropbox `.py` and `.png` viewer: https://raw.githubusercontent.com/Nyrb1001/courselink-dropbox-viewer/main/courselink_dropbox_viewer.user.js
 
-If you already pasted an older copy of either script into Violentmonkey earlier, delete that old copy first and install fresh from the link above. Otherwise you'll end up with two copies running at the same time.
+Note: if you install both quiz scripts (`pdf_viewer.user.js` and `courselink_pdf_grader_viewer.user.js`), only keep one enabled at a time in Violentmonkey since both target CourseLink quiz grading pages.
+
+If you already pasted an older copy of any script into Violentmonkey earlier, delete that old copy first and install fresh from the link above. Otherwise you'll end up with two copies running at the same time.
 
 After installing, refresh any CourseLink tab you already had open. The scripts only activate on CourseLink grading pages, so they stay out of the way everywhere else.
 
