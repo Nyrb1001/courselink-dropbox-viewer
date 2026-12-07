@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CourseLink Quiz Grading PDF Viewer Only
 // @namespace    https://github.com/Nyrb1001/courselink-dropbox-viewer
-// @version      1.5
+// @version      1.6
 // @description  Renders attached quiz PDFs in a movable, resizable floating window with Snap Left/Right and multi-PDF support
 // @downloadURL  https://raw.githubusercontent.com/Nyrb1001/courselink-dropbox-viewer/main/pdf_viewer.user.js
 // @updateURL    https://raw.githubusercontent.com/Nyrb1001/courselink-dropbox-viewer/main/pdf_viewer.user.js
@@ -30,6 +30,7 @@
     let hasExpandedCurrentRubric = false;
     let rubricScrollTimers = [];
     let currentScale = 1.35;
+    let currentStudentName = '';
     let currentPdfList = [];
     let activePdfIdx = 0; // -1 = Stack All mode
     let pdfBufferCache = new Map();
@@ -59,7 +60,15 @@
             background: #161b22; padding: 8px 12px; border-bottom: 1px solid #30363d;
             display: flex; justify-content: space-between; align-items: center;
             font-size: 13px; font-weight: bold; color: #58a6ff; gap: 8px; cursor: move; user-select: none;
-            flex-shrink: 0;
+            flex-shrink: 0; flex-wrap: wrap;
+        }
+        #vm-quiz-title-group {
+            display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0;
+        }
+        #vm-quiz-student-name {
+            display: none; background: #1f2937; color: #f0f6fc; border: 1px solid #38bdf8;
+            border-radius: 12px; padding: 2px 10px; font-size: 12px; font-weight: 600;
+            max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
         }
         .vm-q-btn {
             background: #21262d; color: #c9d1d9; border: 1px solid #30363d; border-radius: 4px;
@@ -352,6 +361,69 @@
         });
     }
 
+    const STUDENT_NAME_SELECTORS = [
+        '.d2l-consistent-evaluation-lcb-user-name',
+        'd2l-consistent-evaluation-lcb-user-context .d2l-body-standard',
+        'd2l-consistent-evaluation-lcb-user-context .d2l-heading-3',
+        'd2l-consistent-evaluation-lcb-user-context',
+        'd2l-consistent-evaluation-learner-context-bar [class*="user-name"]',
+        'd2l-consistent-evaluation-learner-context-bar [class*="learner-name"]',
+        '[class*="consistent-evaluation"][class*="user-name"]',
+        '[class*="consistent-evaluation"][class*="learner-name"]',
+        'd2l-consistent-evaluation-nav-bar [slot="middle"]',
+        'h1.d2l-page-title'
+    ].join(', ');
+
+    function cleanStudentName(raw) {
+        let name = String(raw || '').replace(/\s+/g, ' ').trim();
+        if (!name) return '';
+        name = name.replace(/^(?:Evaluate\s+(?:Submission|Attempt)\s*[-–—:]\s*|Submission\s+for\s+|Attempt\s+\d+\s*[-–—:]\s*|User\s*:\s*|Student\s*:\s*|Learner\s*:\s*)/i, '').trim();
+        if (name.length < 2 || name.length > 80) return '';
+        if (/^(?:next|previous|back|close|evaluate|submissions?|assignments?|dropbox|courselink|loading|quizzes?|attempts?|rubrics?)\b/i.test(name)) return '';
+        return name;
+    }
+
+    function detectStudentName() {
+        const nodes = queryShadowAll(STUDENT_NAME_SELECTORS);
+        for (const el of nodes) {
+            if (!el) continue;
+            const raw = el.wrappedJSObject || el;
+            const attrName = el.getAttribute && (
+                el.getAttribute('user-name') ||
+                el.getAttribute('learner-name') ||
+                el.getAttribute('student-name') ||
+                el.getAttribute('display-name')
+            );
+            const cleanedAttr = cleanStudentName(attrName || raw.userName || raw.learnerName || raw.displayName);
+            if (cleanedAttr) return cleanedAttr;
+
+            const txt = cleanStudentName(el.textContent);
+            if (txt) return txt;
+        }
+        return '';
+    }
+
+    function updateStudentNameUI() {
+        const badge = document.getElementById('vm-quiz-student-name');
+        if (!badge) return;
+        if (currentStudentName) {
+            badge.textContent = '👤 ' + currentStudentName;
+            badge.style.display = 'inline-block';
+            badge.title = 'Student: ' + currentStudentName;
+        } else {
+            badge.style.display = 'none';
+            badge.textContent = '';
+        }
+    }
+
+    function refreshStudentName() {
+        const detected = detectStudentName();
+        if (detected !== currentStudentName) {
+            currentStudentName = detected;
+            updateStudentNameUI();
+        }
+    }
+
     function ensureOverlayExists(pdfTitle) {
         let overlay = document.getElementById('vm-quiz-overlay');
         if (!overlay) {
@@ -360,7 +432,10 @@
 
             overlay.innerHTML = `
                 <div id="vm-quiz-header" title="Drag header to move window, or drag any side/corner to resize">
-                    <span id="vm-quiz-title">📄 Quiz PDF Viewer</span>
+                    <div id="vm-quiz-title-group">
+                        <span id="vm-quiz-title">📄 Quiz PDF Viewer</span>
+                        <span id="vm-quiz-student-name" title="Detected student name"></span>
+                    </div>
                     <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
                         <button id="vm-quiz-zoom-out" class="vm-q-btn" title="Zoom Out PDF">➖</button>
                         <button id="vm-quiz-zoom-in" class="vm-q-btn" title="Zoom In PDF">➕</button>
@@ -403,6 +478,7 @@
             document.getElementById('vm-quiz-title').textContent = `📄 ${pdfTitle}`;
         }
 
+        updateStudentNameUI();
         return overlay;
     }
 
@@ -608,6 +684,7 @@
     function scanQuizForPdfAttachments() {
         if (document.hidden) return;
 
+        refreshStudentName();
         const pdfs = collectAllPdfsOnPage();
         tryAutoScrollToRubric(pdfs);
         if (pdfs.length === 0) return;
