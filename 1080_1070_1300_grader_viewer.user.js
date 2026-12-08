@@ -1,15 +1,17 @@
 // ==UserScript==
 // @name         CourseLink Quiz Grading PDF, Written Answer & Grade Mirror
 // @namespace    https://github.com/Nyrb1001/courselink-dropbox-viewer
-// @version      1.3
-// @description  A helper for grading CourseLink quizzes: renders attached PDFs, images & text files, mirrors manual grade boxes, and syncs question feedback
-// @downloadURL  https://raw.githubusercontent.com/Nyrb1001/courselink-dropbox-viewer/main/courselink_pdf_grader_viewer.user.js
-// @updateURL    https://raw.githubusercontent.com/Nyrb1001/courselink-dropbox-viewer/main/courselink_pdf_grader_viewer.user.js
+// @version      1.10
+// @description  A helper for grading CourseLink quizzes: renders attached PDFs, images (PNG/JPG/HEIC), DOCX, Apple Pages & text files, mirrors manual grade boxes, and syncs question feedback
+// @downloadURL  https://raw.githubusercontent.com/Nyrb1001/courselink-dropbox-viewer/main/1080_1070_1300_grader_viewer.user.js
+// @updateURL    https://raw.githubusercontent.com/Nyrb1001/courselink-dropbox-viewer/main/1080_1070_1300_grader_viewer.user.js
 // @match        https://courselink.uoguelph.ca/d2l/lms/quizzing/*
 // @match        https://courselink.uoguelph.ca/d2l/le/*
 // @match        https://courselink.uoguelph.ca/d2l/*
 // @require      https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js
 // @require      https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js
+// @require      https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.13.1/mammoth.browser.min.js
+// @require      https://cdnjs.cloudflare.com/ajax/libs/heic2any/0.0.4/heic2any.min.js
 // @grant        GM_addStyle
 // @grant        GM_xmlhttpRequest
 // @grant        unsafeWindow
@@ -186,6 +188,18 @@
             max-width: 100%; height: auto; border-radius: 4px; box-shadow: 0 4px 18px rgba(0,0,0,0.65);
             background: #161b22;
         }
+        .vm-att-docx {
+            width: 100%; max-width: 860px; box-sizing: border-box; padding: 22px 26px;
+            background: #ffffff; color: #1f2328; border-radius: 4px; box-shadow: 0 4px 18px rgba(0,0,0,0.65);
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.55;
+            overflow-wrap: break-word;
+        }
+        .vm-att-docx img { max-width: 100%; height: auto; }
+        .vm-att-docx table { border-collapse: collapse; width: 100%; margin: 10px 0; }
+        .vm-att-docx th, .vm-att-docx td { border: 1px solid #d0d7de; padding: 6px 8px; text-align: left; }
+        .vm-att-docx th { background: #f6f8fa; }
+        .vm-att-docx h1, .vm-att-docx h2, .vm-att-docx h3 { color: #1f2328; margin: 12px 0 6px; }
+        .vm-att-docx p { margin: 0 0 8px; }
         .vm-att-text {
             width: 100%; box-sizing: border-box; margin: 0; padding: 12px 14px;
             background: #0d1117; color: #e6edf3; border: 1px solid #30363d; border-radius: 6px;
@@ -196,11 +210,14 @@
             background: #161b22; border: 1px solid #30363d; border-radius: 6px;
             display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 12.5px;
         }
-        .vm-att-other a {
+        .vm-att-other a, .vm-att-dl-link {
             color: #58a6ff; text-decoration: none; font-weight: 600;
-            background: #21262d; border: 1px solid #30363d; border-radius: 4px; padding: 4px 10px;
+            background: #21262d; border: 1px solid #30363d; border-radius: 4px; padding: 3px 9px; font-size: 11.5px;
         }
-        .vm-att-other a:hover { background: #30363d; }
+        .vm-att-other a:hover, .vm-att-dl-link:hover { background: #30363d; }
+        .vm-pdf-doc-banner {
+            display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
+        }
     `);
 
     // Chromium + Firefox Main-World Bridge for LitElement properties AND Feedback Sync
@@ -230,6 +247,9 @@
                             if (tag === 'D2L-CONSISTENT-EVALUATION-QUIZZING-ATTEMPT-RESULT') {
                                 if (typeof el.feedback === 'string') {
                                     el.setAttribute('data-vm-feedback', el.feedback);
+                                }
+                                if (typeof el.isAutoGraded === 'boolean') {
+                                    el.setAttribute('data-vm-auto-graded', el.isAutoGraded ? 'true' : 'false');
                                 }
                             }
                             if (tag === 'D2L-HTMLEDITOR' || tag === 'D2L-INPUT-TEXTAREA') {
@@ -497,20 +517,31 @@
     }
 
     const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|svg)$/i;
+    const HEIC_EXT_RE = /\.(heic|heif)$/i;
+    const PAGES_EXT_RE = /\.pages(?:\.zip)?$/i;
     const TEXT_EXT_RE = /\.(py|txt|csv|tsv|md|json|log|c|cpp|cc|h|hpp|m|r|tex|html?|xml|js|ts|css|ya?ml|ini|cfg|sh)$/i;
-    const KNOWN_ATT_EXT_RE = /\.(pdf|png|jpe?g|gif|webp|bmp|svg|py|txt|csv|tsv|md|json|log|c|cpp|cc|h|hpp|m|r|tex|html?|xml|js|ts|css|ya?ml|ini|cfg|sh|docx?|xlsx?|pptx?|zip|ipynb)$/i;
+    const DIRECT_RENDER_EXT_RE = /\.(pdf|png|jpe?g|gif|webp|bmp|svg|heic|heif|docx|pages(?:\.zip)?)$/i;
+    const KNOWN_ATT_EXT_RE = /\.(pdf|png|jpe?g|gif|webp|bmp|svg|heic|heif|pages(?:\.zip)?|py|txt|csv|tsv|md|json|log|c|cpp|cc|h|hpp|m|r|tex|html?|xml|js|ts|css|ya?ml|ini|cfg|sh|docx?|xlsx?|pptx?|zip|ipynb)$/i;
 
-    function getAttachmentKind(name) {
-        const lower = (name || '').toLowerCase();
-        if (lower.endsWith('.pdf')) return 'pdf';
-        if (IMAGE_EXT_RE.test(lower)) return 'image';
-        if (TEXT_EXT_RE.test(lower)) return 'text';
+    function getAttachmentKind(name, url = '') {
+        const clean = (s) => (s || '').trim().replace(/\s*\([^)]*\)\s*$/, '').split(/[?#]/)[0].toLowerCase();
+        const lower = clean(name);
+        const urlLower = clean(url);
+        const test = (re) => re.test(lower) || re.test(urlLower);
+        if (lower.endsWith('.pdf') || urlLower.endsWith('.pdf')) return 'pdf';
+        if (test(HEIC_EXT_RE)) return 'heic';
+        if (test(IMAGE_EXT_RE)) return 'image';
+        if (lower.endsWith('.docx') || urlLower.endsWith('.docx')) return 'docx';
+        if (test(PAGES_EXT_RE)) return 'pages';
+        if (test(TEXT_EXT_RE)) return 'text';
         return 'other';
     }
 
     function getAttachmentIcon(kind) {
         if (kind === 'pdf') return '📄';
-        if (kind === 'image') return '🖼️';
+        if (kind === 'image' || kind === 'heic') return '🖼️';
+        if (kind === 'docx') return '📘';
+        if (kind === 'pages') return '📙';
         if (kind === 'text') return '📝';
         return '📎';
     }
@@ -523,6 +554,8 @@
         if (lower.endsWith('.webp')) return 'image/webp';
         if (lower.endsWith('.bmp')) return 'image/bmp';
         if (lower.endsWith('.svg')) return 'image/svg+xml';
+        if (lower.endsWith('.heic')) return 'image/heic';
+        if (lower.endsWith('.heif')) return 'image/heif';
         return 'application/octet-stream';
     }
 
@@ -594,7 +627,7 @@
                     const key = `${name}|${url}`;
                     if (!seen.has(key)) {
                         seen.add(key);
-                        found.push({ name, url, kind: getAttachmentKind(name) });
+                        found.push({ name, url, kind: getAttachmentKind(name, url) });
                     }
                 }
             });
@@ -607,14 +640,14 @@
             const isExplicitAttachment = /download attachment/i.test(label) || Boolean(a.closest && a.closest('d2l-questions-attachment-list'));
             const hasKnownExt = KNOWN_ATT_EXT_RE.test(txt) || KNOWN_ATT_EXT_RE.test(label);
             if (!isExplicitAttachment && !hasKnownExt) return;
-            // Avoid picking up generic non-attachment links outside attachment widgets unless they end in .pdf
-            if (!isExplicitAttachment && !txt.toLowerCase().endsWith('.pdf') && !label.toLowerCase().endsWith('.pdf')) return;
+            // Avoid picking up generic non-attachment links outside attachment widgets unless they match a directly renderable document/image extension
+            if (!isExplicitAttachment && !DIRECT_RENDER_EXT_RE.test(txt) && !DIRECT_RENDER_EXT_RE.test(label)) return;
             const name = txt || label.replace(/^Click to download attachment\s*/i, '') || 'Attachment';
             const url = findDirectUrlForAttachment(a);
             const key = `${name}|${url || 'nourl'}`;
             if (!seen.has(key) && (!url || !found.some(f => f.url === url))) {
                 seen.add(key);
-                found.push({ name, url, kind: getAttachmentKind(name) });
+                found.push({ name, url, kind: getAttachmentKind(name, url) });
             }
         });
 
@@ -647,7 +680,11 @@
         const allQuestions = questionComponents.map((qEl, idx) => {
             const qNumAttr = parseInt(qEl.getAttribute('question-number'), 10);
             const qNumber = !isNaN(qNumAttr) ? qNumAttr : (idx + 1);
-            const isAutoGraded = qEl.hasAttribute('is-auto-graded') || Boolean(qEl.isAutoGraded);
+            const rawQ = qEl.wrappedJSObject || qEl;
+            const autoAttr = qEl.getAttribute('data-vm-auto-graded');
+            const isAutoGraded = autoAttr !== null
+                ? autoAttr === 'true'
+                : (qEl.hasAttribute('is-auto-graded') || Boolean(rawQ.isAutoGraded));
             const maxScore = qEl.getAttribute('out-of') || '?';
             const currentScoreAttr = qEl.getAttribute('score') || '';
 
@@ -744,22 +781,31 @@
             };
         }).sort((a, b) => a.qNumber - b.qNumber);
 
-        const filteredQuestions = allQuestions.filter(q => {
-            if (showAllGrades) return true;
-            if (q.hasPdfAttachment) return true;
-            if (pdfQuestionNumber !== null) return q.qNumber >= pdfQuestionNumber;
+        const isAfterSubmission = (q) => {
+            if (q.hasPdfAttachment) return false;
+            if (pdfQuestionNumber !== null) return q.qNumber > pdfQuestionNumber;
             if (pdfQuestionElement) {
                 const pos = pdfQuestionElement.compareDocumentPosition(q.qEl);
-                return Boolean(pos & Node.DOCUMENT_POSITION_FOLLOWING) || (q.qEl === pdfQuestionElement);
+                return Boolean(pos & Node.DOCUMENT_POSITION_FOLLOWING);
             }
-            return !q.isAutoGraded;
+            return false;
+        };
+
+        const gradeQuestions = allQuestions.filter(q => {
+            if (showAllGrades) return true;
+            return !q.isAutoGraded || q.hasPdfAttachment;
         });
+
+        const qaQuestions = showAllGrades
+            ? allQuestions
+            : gradeQuestions.filter(q => !isAfterSubmission(q));
 
         return {
             allQuestions,
-            filteredQuestions,
+            gradeQuestions,
+            qaQuestions,
             totalCount: allQuestions.length,
-            hiddenCount: allQuestions.length - filteredQuestions.length
+            hiddenCount: allQuestions.length - gradeQuestions.length
         };
     }
 
@@ -775,18 +821,18 @@
         const bar = document.getElementById('vm-quiz-grades-bar');
         if (!bar || isUserTypingInOverlay()) return;
 
-        const { filteredQuestions, totalCount, hiddenCount } = parsed || parseQuizQuestions();
-        if (filteredQuestions.length === 0) {
+        const { gradeQuestions, totalCount } = parsed || parseQuizQuestions();
+        if (gradeQuestions.length === 0) {
             bar.innerHTML = `<div style="color:#8b949e;font-size:12px;">Waiting for questions to load...</div>`;
             return;
         }
 
         bar.innerHTML = `
             <div class="vm-grades-header-row">
-                <span>🎯 <b>Grade Boxes</b> (PDF & post-PDF shown, ${hiddenCount} pre-lab hidden)</span>
+                <span>🎯 <b>Grade Boxes</b></span>
                 <label style="cursor:pointer;user-select:none;color:#c9d1d9;">
                     <input type="checkbox" id="vm-quiz-show-all" ${showAllGrades ? 'checked' : ''} style="vertical-align:middle;margin-right:4px;">
-                    Show all questions (${totalCount} total)
+                    Show all (${totalCount})
                 </label>
             </div>
             <div class="vm-grades-grid" id="vm-grades-grid"></div>
@@ -798,7 +844,7 @@
         };
 
         const grid = document.getElementById('vm-grades-grid');
-        filteredQuestions.forEach((q) => {
+        gradeQuestions.forEach((q) => {
             const pill = document.createElement('div');
             pill.className = 'vm-grade-pill' + (q.hasPdfAttachment ? ' is-pdf-pill' : '');
             const curVal = q.inputEl ? q.inputEl.value : q.currentScoreAttr;
@@ -859,8 +905,8 @@
         const panel = document.getElementById('vm-quiz-written-panel');
         if (!panel || isUserTypingInOverlay()) return;
 
-        const { filteredQuestions } = parsed || parseQuizQuestions();
-        const qaEntries = filteredQuestions;
+        const { qaQuestions } = parsed || parseQuizQuestions();
+        const qaEntries = qaQuestions;
 
         if (qaEntries.length === 0) {
             panel.innerHTML = `<div style="color:#8b949e;font-style:italic;">No questions found.</div>`;
@@ -903,12 +949,10 @@
                     </label>
                 `).join('')}</div>`;
             } else {
-                bodyHtml = `<div style="padding:6px 12px;color:#6e7681;font-size:11.5px;font-style:italic;">(Auto-graded feedback question)</div>`;
+                bodyHtml = `<div style="padding:6px 12px;color:#6e7681;font-size:11.5px;font-style:italic;">Auto-graded question</div>`;
             }
 
-            const qTypeBadge = q.hasPdfAttachment
-                ? '📄 (PDF Submission)'
-                : (q.isWrittenResponseQuestion ? '(Written Response)' : '');
+            const qTypeBadge = q.hasPdfAttachment ? '📄' : '';
 
             return `
                 <div class="vm-qa-entry ${q.hasPdfAttachment ? 'is-pdf-entry' : ''}">
@@ -927,7 +971,7 @@
                     ${bodyHtml}
                     <div class="vm-qa-feedback-box">
                         <div class="vm-qa-feedback-label">
-                            <span>💬 <b>Question ${q.qNumber} Feedback</b> (syncs live with CourseLink)</span>
+                            <span>💬 <b>Question ${q.qNumber} Feedback</b></span>
                             <span class="vm-fb-status" data-fbstatus="${q.qNumber}" style="color:#3fb950;display:none;">✓ Synced</span>
                         </div>
                         <textarea class="vm-feedback-input" data-qfb="${q.qNumber}" rows="2" placeholder="Type feedback for Question ${q.qNumber}...">${escapeHtml(curFeedback)}</textarea>
@@ -1023,7 +1067,7 @@
             const activeDoc = currentPdfList[Math.max(0, activePdfIdx)];
             const icon = getAttachmentIcon(activeDoc.kind);
             titleEl.textContent = currentPdfList.length > 1
-                ? `${activePdfIdx === -1 ? `📚 All ${currentPdfList.length} Files` : `${icon} ${activeDoc.name}`} (${currentPdfList.length} files)`
+                ? (activePdfIdx === -1 ? `📚 All ${currentPdfList.length} Files` : `${icon} ${activeDoc.name}`)
                 : `${icon} ${currentPdfList[0].name}`;
         }
 
@@ -1219,12 +1263,13 @@
                 anonymous: false,
                 onload: (res) => {
                     if (res.status >= 200 && res.status < 400 && res.response) {
+                        const clonedBuf = new Uint8Array(res.response).buffer;
                         if (pdfBufferCache.size >= MAX_CACHE_ENTRIES) {
                             const oldestKey = pdfBufferCache.keys().next().value;
                             pdfBufferCache.delete(oldestKey);
                         }
-                        pdfBufferCache.set(fullUrl, res.response);
-                        resolve(res.response);
+                        pdfBufferCache.set(fullUrl, clonedBuf);
+                        resolve(clonedBuf);
                     } else {
                         reject(new Error(`HTTP ${res.status}`));
                     }
@@ -1232,6 +1277,395 @@
                 onerror: () => reject(new Error('Network error'))
             });
         });
+    }
+
+    function appendDocBanner(scrollContainer, labelText, downloadUrl) {
+        const banner = document.createElement('div');
+        banner.className = 'vm-pdf-doc-banner';
+        const span = document.createElement('span');
+        span.textContent = labelText;
+        banner.appendChild(span);
+        if (downloadUrl) {
+            const link = document.createElement('a');
+            link.className = 'vm-att-dl-link';
+            link.href = new URL(downloadUrl, window.location.origin).href;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.textContent = '⬇️ Download';
+            banner.appendChild(link);
+        }
+        scrollContainer.appendChild(banner);
+    }
+
+    async function renderPdfPages(pdfBuffer, labelPrefix, scrollContainer, token, showBanner, downloadUrl) {
+        const pdfjs = window.pdfjsLib || unsafeWindow.pdfjsLib;
+        if (!pdfjs) throw new Error('pdf.js library not available');
+        const pdfDoc = await pdfjs.getDocument({ data: new Uint8Array(pdfBuffer.slice(0)), disableWorker: true }).promise;
+
+        if (showBanner) {
+            appendDocBanner(scrollContainer, `${labelPrefix} — ${pdfDoc.numPages} ${pdfDoc.numPages === 1 ? 'page' : 'pages'}`, downloadUrl);
+        } else {
+            const info = document.createElement('div');
+            info.style.cssText = 'color:#8b949e;font-size:11.5px;';
+            info.textContent = `📄 ${pdfDoc.numPages} ${pdfDoc.numPages === 1 ? 'page' : 'pages'}`;
+            scrollContainer.appendChild(info);
+        }
+
+        for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum++) {
+            if (token !== currentRenderToken) return;
+            const page = await pdfDoc.getPage(pageNum);
+            const viewport = page.getViewport({ scale: currentScale });
+
+            const canvas = document.createElement('canvas');
+            canvas.className = 'vm-pdf-page-canvas';
+            canvas.width = viewport.width;
+            canvas.height = viewport.height;
+            scrollContainer.appendChild(canvas);
+
+            await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+        }
+    }
+
+    function decompressSnappyBlock(src) {
+        let pos = 0;
+        let outLen = 0;
+        let shift = 0;
+        while (pos < src.length) {
+            const b = src[pos++];
+            outLen |= (b & 0x7f) << shift;
+            if ((b & 0x80) === 0) break;
+            shift += 7;
+        }
+        if (outLen <= 0 || outLen > 20 * 1024 * 1024) return new Uint8Array(0);
+        const out = new Uint8Array(outLen);
+        let outPos = 0;
+        while (pos < src.length && outPos < outLen) {
+            const tag = src[pos++];
+            const type = tag & 0x03;
+            if (type === 0) {
+                let len = (tag >> 2) + 1;
+                if (len > 60) {
+                    const extra = len - 60;
+                    len = 0;
+                    for (let i = 0; i < extra; i++) len |= src[pos++] << (8 * i);
+                    len += 1;
+                }
+                for (let i = 0; i < len && pos < src.length && outPos < outLen; i++) out[outPos++] = src[pos++];
+            } else {
+                let len, offset;
+                if (type === 1) {
+                    len = ((tag >> 2) & 0x07) + 4;
+                    offset = ((tag & 0xe0) << 3) | src[pos++];
+                } else if (type === 2) {
+                    len = (tag >> 2) + 1;
+                    offset = src[pos] | (src[pos + 1] << 8);
+                    pos += 2;
+                } else {
+                    len = (tag >> 2) + 1;
+                    offset = (src[pos] | (src[pos + 1] << 8) | (src[pos + 2] << 16) | (src[pos + 3] << 24)) >>> 0;
+                    pos += 4;
+                }
+                if (offset <= 0 || offset > outPos) break;
+                for (let i = 0; i < len && outPos < outLen; i++) {
+                    out[outPos] = out[outPos - offset];
+                    outPos++;
+                }
+            }
+        }
+        return out.subarray(0, outPos);
+    }
+
+    function extractTextFromIwaBytes(iwaBytes) {
+        const chunks = [];
+        let pos = 0;
+        while (pos + 4 <= iwaBytes.length) {
+            const chunkType = iwaBytes[pos];
+            const chunkLen = iwaBytes[pos + 1] | (iwaBytes[pos + 2] << 8) | (iwaBytes[pos + 3] << 16);
+            pos += 4;
+            if (chunkLen <= 0 || pos + chunkLen > iwaBytes.length) break;
+            const payload = iwaBytes.subarray(pos, pos + chunkLen);
+            pos += chunkLen;
+            if (chunkType === 0x00) {
+                chunks.push(decompressSnappyBlock(payload));
+            }
+        }
+        const totalLen = chunks.reduce((s, c) => s + c.length, 0);
+        if (totalLen === 0) return '';
+        const merged = new Uint8Array(totalLen);
+        let off = 0;
+        for (const c of chunks) { merged.set(c, off); off += c.length; }
+        const decoded = new TextDecoder('utf-8', { fatal: false }).decode(merged);
+        const matches = decoded.match(/[A-Za-z0-9][A-Za-z0-9\s.,;:'"!?()\-/%+=]{12,}/g) || [];
+        return matches.map(s => s.trim()).filter(s => /[a-z]{3,}/i.test(s)).join('\n\n').slice(0, 30000);
+    }
+
+    function parseZipDirectory(bytes) {
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        let eocdPos = -1;
+        const minPos = Math.max(0, bytes.length - 65557);
+        for (let i = bytes.length - 22; i >= minPos; i--) {
+            if (bytes[i] === 0x50 && bytes[i + 1] === 0x4b && bytes[i + 2] === 0x05 && bytes[i + 3] === 0x06) {
+                eocdPos = i;
+                break;
+            }
+        }
+        if (eocdPos < 0) throw new Error('Invalid ZIP archive (missing EOCD)');
+        const cdSize = view.getUint32(eocdPos + 12, true);
+        const cdOffset = view.getUint32(eocdPos + 16, true);
+        const entries = new Map();
+        const decoder = new TextDecoder('utf-8');
+        let pos = cdOffset;
+        const cdEnd = cdOffset + cdSize;
+        while (pos + 46 <= cdEnd && pos + 46 <= bytes.length) {
+            if (view.getUint32(pos, true) !== 0x02014b50) break;
+            const method = view.getUint16(pos + 10, true);
+            const compSize = view.getUint32(pos + 20, true);
+            const uncompSize = view.getUint32(pos + 24, true);
+            const nameLen = view.getUint16(pos + 28, true);
+            const extraLen = view.getUint16(pos + 30, true);
+            const commentLen = view.getUint16(pos + 32, true);
+            const localHeaderOffset = view.getUint32(pos + 42, true);
+            const name = decoder.decode(bytes.subarray(pos + 46, pos + 46 + nameLen));
+            pos += 46 + nameLen + extraLen + commentLen;
+            if (!name.endsWith('/')) {
+                entries.set(name, { name, method, compSize, uncompSize, localHeaderOffset });
+            }
+        }
+        return entries;
+    }
+
+    async function extractZipEntryBytes(bytes, entry) {
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const lh = entry.localHeaderOffset;
+        if (view.getUint32(lh, true) !== 0x04034b50) throw new Error('Invalid ZIP local header');
+        const nameLen = view.getUint16(lh + 26, true);
+        const extraLen = view.getUint16(lh + 28, true);
+        const dataStart = lh + 30 + nameLen + extraLen;
+        const raw = bytes.subarray(dataStart, dataStart + entry.compSize);
+        if (entry.method === 0) return raw;
+        if (entry.method === 8) {
+            const ds = new DecompressionStream('deflate-raw');
+            const writer = ds.writable.getWriter();
+            writer.write(raw);
+            writer.close();
+            const outBuf = await new Response(ds.readable).arrayBuffer();
+            return new Uint8Array(outBuf);
+        }
+        throw new Error(`Unsupported ZIP compression method ${entry.method}`);
+    }
+
+    function uint8ToDataUrl(u8, mime) {
+        let binary = '';
+        const chunkSize = 0x8000;
+        for (let i = 0; i < u8.length; i += chunkSize) {
+            binary += String.fromCharCode.apply(null, u8.subarray(i, i + chunkSize));
+        }
+        return `data:${mime};base64,${btoa(binary)}`;
+    }
+
+    function appendImageBytes(scrollContainer, u8, mime, altText) {
+        const img = document.createElement('img');
+        img.className = 'vm-att-image';
+        img.src = uint8ToDataUrl(u8, mime);
+        img.alt = altText;
+        img.style.width = `${Math.round(currentScale * 65)}%`;
+        scrollContainer.appendChild(img);
+    }
+
+    async function appendImageBlob(scrollContainer, blob, altText, token) {
+        const buf = await blob.arrayBuffer();
+        if (token !== currentRenderToken) return;
+        appendImageBytes(scrollContainer, new Uint8Array(buf), blob.type || 'image/png', altText);
+    }
+
+    async function renderSingleAttachment(item, scrollContainer, token, isStacked) {
+        const fullUrl = new URL(item.url, window.location.origin).href;
+
+        if (item.kind === 'pdf') {
+            await renderPdfPages(item.buffer, `📄 ${item.name}`, scrollContainer, token, isStacked, item.url);
+            return;
+        }
+
+        if (item.kind === 'image') {
+            appendDocBanner(scrollContainer, `🖼️ ${item.name}`, item.url);
+            appendImageBytes(scrollContainer, new Uint8Array(item.buffer), getImageMimeType(item.name), item.name);
+            return;
+        }
+
+        if (item.kind === 'heic') {
+            appendDocBanner(scrollContainer, `🖼️ ${item.name}`, item.url);
+            const heicLib = (typeof heic2any !== 'undefined' ? heic2any : null) || window.heic2any || unsafeWindow.heic2any;
+            if (!heicLib) throw new Error('heic2any library not available');
+            const srcBlob = new Blob([new Uint8Array(item.buffer)], { type: getImageMimeType(item.name) });
+            const converted = await heicLib({ blob: srcBlob, toType: 'image/png' });
+            if (token !== currentRenderToken) return;
+            const blobs = Array.isArray(converted) ? converted : [converted];
+            for (let idx = 0; idx < blobs.length; idx++) {
+                await appendImageBlob(scrollContainer, blobs[idx], `${item.name}${blobs.length > 1 ? ` ${idx + 1}` : ''}`, token);
+            }
+            return;
+        }
+
+        if (item.kind === 'docx') {
+            appendDocBanner(scrollContainer, `📘 ${item.name}`, item.url);
+            const mammothLib = (typeof mammoth !== 'undefined' ? mammoth : null) || window.mammoth || unsafeWindow.mammoth;
+            if (!mammothLib) throw new Error('mammoth.js library not available');
+            const res = await mammothLib.convertToHtml({ arrayBuffer: item.buffer.slice(0) });
+            if (token !== currentRenderToken) return;
+            const container = document.createElement('div');
+            container.className = 'vm-att-docx';
+            container.style.fontSize = `${Math.round(currentScale * 10.5)}px`;
+            container.innerHTML = (res.value || '<p><em>Empty document</em></p>').replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '');
+            scrollContainer.appendChild(container);
+            return;
+        }
+
+        if (item.kind === 'pages') {
+            let bytes = new Uint8Array(item.buffer);
+            if (bytes.length < 2 || bytes[0] !== 0x50 || bytes[1] !== 0x4B) {
+                throw new Error(`Not a ZIP package (header bytes: ${Array.from(bytes.slice(0, 4)).map(b => b.toString(16).padStart(2, '0')).join(' ')})`);
+            }
+            let entryMap = parseZipDirectory(bytes);
+            let zipEntries = Array.from(entryMap.keys()).filter(k => !/(?:^|\/)__MACOSX(?:\/|$)/i.test(k));
+
+            // Unwrap nested .pages archive if student uploaded a zipped .pages file (.pages.zip -> foo.pages)
+            const nestedPagesKey = zipEntries.find(k => /\.pages$/i.test(k));
+            if (nestedPagesKey) {
+                const innerBytes = await extractZipEntryBytes(bytes, entryMap.get(nestedPagesKey));
+                if (token !== currentRenderToken) return;
+                if (innerBytes.length >= 2 && innerBytes[0] === 0x50 && innerBytes[1] === 0x4B) {
+                    bytes = innerBytes;
+                    entryMap = parseZipDirectory(bytes);
+                    zipEntries = Array.from(entryMap.keys()).filter(k => !/(?:^|\/)__MACOSX(?:\/|$)/i.test(k));
+                }
+            }
+
+            const previewPdfKey = zipEntries.find(k => /(?:^|\/)quicklook\/preview\.pdf$/i.test(k))
+                || zipEntries.find(k => /(?:^|\/)quicklook\/[^/]+\.pdf$/i.test(k))
+                || zipEntries.find(k => /\.pdf$/i.test(k));
+
+            if (previewPdfKey) {
+                const pdfBytes = await extractZipEntryBytes(bytes, entryMap.get(previewPdfKey));
+                if (token !== currentRenderToken) return;
+                await renderPdfPages(pdfBytes.buffer.slice(pdfBytes.byteOffset, pdfBytes.byteOffset + pdfBytes.byteLength), `📙 ${item.name}`, scrollContainer, token, true, item.url);
+                return;
+            }
+
+            const previewImgPriority = [
+                /(?:^|\/)preview\.jpe?g$/i, /(?:^|\/)preview\.png$/i,
+                /(?:^|\/)quicklook\/preview\.jpe?g$/i, /(?:^|\/)quicklook\/preview\.png$/i,
+                /(?:^|\/)preview-web\.jpe?g$/i, /(?:^|\/)quicklook\/thumbnail\.jpe?g$/i,
+                /(?:^|\/)preview-micro\.jpe?g$/i
+            ];
+            let previewImgKey = null;
+            for (const re of previewImgPriority) {
+                previewImgKey = zipEntries.find(k => re.test(k));
+                if (previewImgKey) break;
+            }
+
+            const dataImgKeys = zipEntries.filter(k =>
+                /(?:^|\/)data\/[^/]+\.(?:png|jpe?g|gif|webp|bmp|heic|heif)$/i.test(k) &&
+                k !== previewImgKey &&
+                !/(?:preview|thumbnail|-small-)/i.test(k)
+            );
+            const fallbackImgKey = !previewImgKey && dataImgKeys.length === 0
+                ? zipEntries.find(k => /\.(?:png|jpe?g|gif|webp|bmp)$/i.test(k))
+                : null;
+
+            let renderedAnything = false;
+
+            if (previewImgKey || fallbackImgKey) {
+                const keyToUse = previewImgKey || fallbackImgKey;
+                appendDocBanner(scrollContainer, `📙 ${item.name}`, item.url);
+                const imgBytes = await extractZipEntryBytes(bytes, entryMap.get(keyToUse));
+                if (token !== currentRenderToken) return;
+                appendImageBytes(scrollContainer, imgBytes, getImageMimeType(keyToUse), item.name);
+                renderedAnything = true;
+            }
+
+            if (dataImgKeys.length > 0 && (!previewImgKey || dataImgKeys.length <= 12)) {
+                if (!renderedAnything) {
+                    appendDocBanner(scrollContainer, `📙 ${item.name}`, item.url);
+                }
+                const heicLib = (typeof heic2any !== 'undefined' ? heic2any : null) || window.heic2any || unsafeWindow.heic2any;
+                for (const imgKey of dataImgKeys) {
+                    if (token !== currentRenderToken) return;
+                    try {
+                        const imgBytes = await extractZipEntryBytes(bytes, entryMap.get(imgKey));
+                        if (token !== currentRenderToken) return;
+                        if (HEIC_EXT_RE.test(imgKey)) {
+                            if (!heicLib) continue;
+                            const srcBlob = new Blob([imgBytes], { type: getImageMimeType(imgKey) });
+                            const converted = await heicLib({ blob: srcBlob, toType: 'image/png' });
+                            if (token !== currentRenderToken) return;
+                            const blobs = Array.isArray(converted) ? converted : [converted];
+                            for (const b of blobs) {
+                                await appendImageBlob(scrollContainer, b, imgKey.split('/').pop(), token);
+                            }
+                        } else {
+                            appendImageBytes(scrollContainer, imgBytes, getImageMimeType(imgKey), imgKey.split('/').pop());
+                        }
+                        renderedAnything = true;
+                    } catch (imgErr) {}
+                }
+            }
+
+            const indexXmlKey = zipEntries.find(k => /(?:^|\/)index\.xml$/i.test(k));
+            if (!renderedAnything && indexXmlKey) {
+                appendDocBanner(scrollContainer, `📙 ${item.name}`, item.url);
+                const xmlBytes = await extractZipEntryBytes(bytes, entryMap.get(indexXmlKey));
+                if (token !== currentRenderToken) return;
+                const xmlStr = new TextDecoder('utf-8', { fatal: false }).decode(xmlBytes);
+                const parser = new DOMParser();
+                const xmlDoc = parser.parseFromString(xmlStr, 'application/xml');
+                const text = (xmlDoc.documentElement ? xmlDoc.documentElement.textContent : '').replace(/\n{3,}/g, '\n\n').trim();
+                if (text) {
+                    const pre = document.createElement('pre');
+                    pre.className = 'vm-att-text';
+                    pre.textContent = text;
+                    scrollContainer.appendChild(pre);
+                    renderedAnything = true;
+                }
+            }
+
+            const docIwaKey = zipEntries.find(k => /(?:^|\/)index\/document\.iwa$/i.test(k));
+            if (!renderedAnything && docIwaKey) {
+                try {
+                    const iwaBytes = await extractZipEntryBytes(bytes, entryMap.get(docIwaKey));
+                    if (token !== currentRenderToken) return;
+                    const extracted = extractTextFromIwaBytes(iwaBytes);
+                    if (extracted) {
+                        appendDocBanner(scrollContainer, `📙 ${item.name}`, item.url);
+                        const pre = document.createElement('pre');
+                        pre.className = 'vm-att-text';
+                        pre.textContent = extracted;
+                        scrollContainer.appendChild(pre);
+                        renderedAnything = true;
+                    }
+                } catch (iwaErr) {}
+            }
+
+            if (renderedAnything) return;
+            throw new Error(`No preview found in .pages: ${zipEntries.slice(0, 8).join(', ') || 'empty archive'}`);
+        }
+
+        if (item.kind === 'text') {
+            appendDocBanner(scrollContainer, `📝 ${item.name}`, item.url);
+            const decoded = new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(item.buffer));
+            const pre = document.createElement('pre');
+            pre.className = 'vm-att-text';
+            pre.textContent = decoded;
+            scrollContainer.appendChild(pre);
+            return;
+        }
+
+        const card = document.createElement('div');
+        card.className = 'vm-att-other';
+        card.innerHTML = `
+            <span>📎 <b>${escapeHtml(item.name)}</b></span>
+            <a href="${escapeHtml(fullUrl)}" target="_blank" rel="noopener noreferrer">⬇️ Download</a>
+        `;
+        scrollContainer.appendChild(card);
     }
 
     async function renderActivePdfSelection() {
@@ -1244,15 +1678,13 @@
             ? currentPdfList
             : [currentPdfList[Math.max(0, Math.min(activePdfIdx, currentPdfList.length - 1))]];
 
-        scrollContainer.innerHTML = `<div style="color:#58a6ff;margin-top:30px;font-weight:bold;">⏳ Loading ${docsToRender.length} attached file(s)...</div>`;
+        scrollContainer.innerHTML = `<div style="color:#58a6ff;margin-top:30px;font-weight:bold;">⏳ Loading ${docsToRender.length} ${docsToRender.length === 1 ? 'file' : 'files'}...</div>`;
 
         try {
-            const pdfjs = window.pdfjsLib || unsafeWindow.pdfjsLib;
             const items = [];
-
             for (const doc of docsToRender) {
                 if (!doc.url) throw new Error(`Missing download URL for ${doc.name}`);
-                const kind = doc.kind || getAttachmentKind(doc.name);
+                const kind = doc.kind || getAttachmentKind(doc.name, doc.url);
                 if (kind === 'other') {
                     items.push({ name: doc.name, url: doc.url, kind, buffer: null });
                 } else {
@@ -1266,72 +1698,19 @@
 
             for (const item of items) {
                 if (token !== currentRenderToken) return;
-
-                if (item.kind === 'pdf') {
-                    if (!pdfjs) throw new Error('pdf.js library not available');
-                    const pdfDoc = await pdfjs.getDocument({ data: new Uint8Array(item.buffer.slice(0)), disableWorker: true }).promise;
-
-                    if (docsToRender.length > 1) {
-                        const banner = document.createElement('div');
-                        banner.className = 'vm-pdf-doc-banner';
-                        banner.textContent = `📄 ${item.name} (${pdfDoc.numPages} page${pdfDoc.numPages > 1 ? 's' : ''})`;
-                        scrollContainer.appendChild(banner);
-                    } else {
-                        const info = document.createElement('div');
-                        info.style.cssText = 'color:#8b949e;font-size:11.5px;';
-                        info.textContent = `📄 ${pdfDoc.numPages} page(s) — Drag splitter bar to resize Q&A vs Viewer`;
-                        scrollContainer.appendChild(info);
-                    }
-
-                    for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum++) {
-                        if (token !== currentRenderToken) return;
-                        const page = await pdfDoc.getPage(pageNum);
-                        const viewport = page.getViewport({ scale: currentScale });
-
-                        const canvas = document.createElement('canvas');
-                        canvas.className = 'vm-pdf-page-canvas';
-                        canvas.width = viewport.width;
-                        canvas.height = viewport.height;
-                        scrollContainer.appendChild(canvas);
-
-                        await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-                    }
-                } else if (item.kind === 'image') {
-                    const banner = document.createElement('div');
-                    banner.className = 'vm-pdf-doc-banner';
-                    banner.textContent = `🖼️ ${item.name}`;
-                    scrollContainer.appendChild(banner);
-
-                    const blob = new Blob([new Uint8Array(item.buffer)], { type: getImageMimeType(item.name) });
-                    const blobUrl = URL.createObjectURL(blob);
-                    activeBlobUrls.push(blobUrl);
-
-                    const img = document.createElement('img');
-                    img.className = 'vm-att-image';
-                    img.src = blobUrl;
-                    img.alt = item.name;
-                    img.style.width = `${Math.round(currentScale * 65)}%`;
-                    scrollContainer.appendChild(img);
-                } else if (item.kind === 'text') {
-                    const banner = document.createElement('div');
-                    banner.className = 'vm-pdf-doc-banner';
-                    banner.textContent = `📝 ${item.name}`;
-                    scrollContainer.appendChild(banner);
-
-                    const decoded = new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(item.buffer));
-                    const pre = document.createElement('pre');
-                    pre.className = 'vm-att-text';
-                    pre.textContent = decoded;
-                    scrollContainer.appendChild(pre);
-                } else {
-                    const card = document.createElement('div');
-                    card.className = 'vm-att-other';
+                try {
+                    await renderSingleAttachment(item, scrollContainer, token, docsToRender.length > 1);
+                } catch (fileErr) {
+                    if (token !== currentRenderToken) return;
                     const fullUrl = new URL(item.url, window.location.origin).href;
-                    card.innerHTML = `
-                        <span>📎 <b>${escapeHtml(item.name)}</b> (preview not supported for this file type)</span>
+                    const errCard = document.createElement('div');
+                    errCard.className = 'vm-att-other';
+                    errCard.style.borderColor = '#da3633';
+                    errCard.innerHTML = `
+                        <span style="color:#ff7b72;">❌ Could not render <b>${escapeHtml(item.name)}</b>: ${escapeHtml(fileErr.message)}</span>
                         <a href="${escapeHtml(fullUrl)}" target="_blank" rel="noopener noreferrer">⬇️ Download</a>
                     `;
-                    scrollContainer.appendChild(card);
+                    scrollContainer.appendChild(errCard);
                 }
             }
         } catch (err) {
