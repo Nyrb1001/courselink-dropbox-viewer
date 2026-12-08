@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CourseLink Quiz Grading PDF, Written Answer & Grade Mirror
 // @namespace    https://github.com/Nyrb1001/courselink-dropbox-viewer
-// @version      1.10
+// @version      1.11
 // @description  A helper for grading CourseLink quizzes: renders attached PDFs, images (PNG/JPG/HEIC), DOCX, Apple Pages & text files, mirrors manual grade boxes, and syncs question feedback
 // @downloadURL  https://raw.githubusercontent.com/Nyrb1001/courselink-dropbox-viewer/main/1080_1070_1300_grader_viewer.user.js
 // @updateURL    https://raw.githubusercontent.com/Nyrb1001/courselink-dropbox-viewer/main/1080_1070_1300_grader_viewer.user.js
@@ -257,6 +257,14 @@
                                     el.setAttribute('data-vm-editor-html', el.html);
                                 } else if (typeof el.value === 'string') {
                                     el.setAttribute('data-vm-editor-html', el.value);
+                                }
+                            }
+                            if (tag === 'INPUT' || tag === 'D2L-INPUT-CHECKBOX' || tag === 'D2L-SELECTION-INPUT' ||
+                                el.getAttribute?.('role') === 'radio' || el.getAttribute?.('role') === 'checkbox') {
+                                if (typeof el.checked === 'boolean') {
+                                    el.setAttribute('data-vm-checked', el.checked ? 'true' : 'false');
+                                } else if (typeof el.selected === 'boolean') {
+                                    el.setAttribute('data-vm-checked', el.selected ? 'true' : 'false');
                                 }
                             }
                             if (el.shadowRoot) walk(el.shadowRoot);
@@ -721,7 +729,43 @@
                 questionHtml = wrPres.getAttribute('question-text') || rawWr.questionText || '';
                 responseHtml = wrPres.getAttribute('response-text') || rawWr.responseText || '';
             } else {
-                const checkboxItems = queryShadowAll('d2l-input-checkbox, d2l-selection-input, input[type="checkbox"], input[type="radio"]', qRoot);
+                const isChoiceElChecked = (el) => {
+                    if (!el) return false;
+                    const raw = el.wrappedJSObject || el;
+                    if (el.getAttribute?.('data-vm-checked') === 'true') return true;
+                    if (raw.checked === true || raw.selected === true) return true;
+                    if (el.hasAttribute?.('checked') || el.hasAttribute?.('selected')) return true;
+                    if (el.getAttribute?.('aria-checked') === 'true' || el.getAttribute?.('aria-selected') === 'true') return true;
+                    const iconAttr = (el.getAttribute?.('icon') || '').toLowerCase();
+                    if (/radio-selected|checkbox-checked|check(?:mark)?$/.test(iconAttr) || iconAttr.includes(':check')) return true;
+                    if (el.shadowRoot && el.shadowRoot.querySelector('input:checked, [aria-checked="true"], [data-vm-checked="true"]')) return true;
+                    return false;
+                };
+
+                const isChoiceRowSelected = (row) => {
+                    if (!row) return false;
+                    if (isChoiceElChecked(row)) return true;
+                    const nodes = queryShadowAll('input:checked, [data-vm-checked="true"], [aria-checked="true"], [checked], [selected], [aria-selected="true"], d2l-icon, svg, [aria-label], [class*="selected"], [class*="checked"]', row);
+                    for (const n of nodes) {
+                        if (isChoiceElChecked(n)) return true;
+                        const aria = (n.getAttribute?.('aria-label') || n.getAttribute?.('title') || '').toLowerCase();
+                        if (aria && /\b(?:selected|checked)\b/.test(aria) && !/\b(?:unselected|not\s+selected|unchecked)\b/.test(aria)) return true;
+                        const cls = (typeof n.className === 'string' ? n.className : '').toLowerCase();
+                        if (cls && /\b(?:selected|checked|is-selected|d2l-selected)\b/.test(cls) && !/\b(?:unselected|unchecked)\b/.test(cls)) return true;
+                    }
+                    return false;
+                };
+
+                const hasRadioContext = queryShadowAll(
+                    'input[type="radio"], [role="radio"], d2l-icon[icon*="radio"], d2l-questions-multiple-choice-presentational, d2l-questions-multiple-choice, d2l-questions-true-false-presentational, d2l-questions-true-false, [class*="radio"]',
+                    qRoot
+                ).length > 0;
+                const defaultInputType = hasRadioContext ? 'radio' : 'checkbox';
+
+                const checkboxItems = queryShadowAll(
+                    'd2l-input-checkbox, d2l-selection-input, input[type="checkbox"], input[type="radio"], [role="radio"], [role="checkbox"], d2l-icon[icon*="radio"], d2l-icon[icon*="checkbox"]',
+                    qRoot
+                );
                 const htmlBlocks = queryShadowAll('d2l-html-block', qRoot);
 
                 if (htmlBlocks.length > 0) {
@@ -735,28 +779,31 @@
                         return;
                     }
 
-                    const isChecked = Boolean(
-                        cb.checked || cb.hasAttribute('checked') || cb.getAttribute('aria-checked') === 'true' ||
-                        (cb.shadowRoot && cb.shadowRoot.querySelector('input:checked'))
-                    );
-                    const isRadio = (cb.type === 'radio') || (cb.getAttribute('type') === 'radio') || (cb.getAttribute('role') === 'radio');
+                    const isRadio = (cb.type === 'radio') || (cb.getAttribute?.('type') === 'radio') ||
+                        (cb.getAttribute?.('role') === 'radio') || (cb.getAttribute?.('icon') || '').toLowerCase().includes('radio') ||
+                        hasRadioContext;
 
                     let rowContainer = cb.parentNode || cb.host;
-                    for (let k = 0; k < 4 && rowContainer && rowContainer !== qRoot; k++) {
-                        const labelBlock = queryShadowAll('d2l-html-block, div.d2l-html-block-rendered', rowContainer)[0];
-                        if (labelBlock) {
+                    for (let k = 0; k < 5 && rowContainer && rowContainer !== qRoot; k++) {
+                        const rowBlocks = queryShadowAll('d2l-html-block, div.d2l-html-block-rendered', rowContainer);
+                        if (rowBlocks.length === 1) {
+                            const labelBlock = rowBlocks[0];
                             const h = labelBlock.getAttribute ? (labelBlock.getAttribute('html') || labelBlock.innerHTML) : labelBlock.innerHTML;
                             const plain = htmlToPlainText(h);
                             if (plain && !seenChoiceTexts.has(plain)) {
                                 seenChoiceTexts.add(plain);
-                                choices.push({ html: h, plain, checked: isChecked, inputType: isRadio ? 'radio' : 'checkbox' });
+                                const checked = isChoiceElChecked(cb) || isChoiceRowSelected(rowContainer);
+                                choices.push({ html: h, plain, checked, inputType: isRadio ? 'radio' : 'checkbox' });
                                 break;
                             }
+                        } else if (rowBlocks.length > 1) {
+                            break;
                         }
                         const rawTxt = (rowContainer.innerText || rowContainer.textContent || '').trim();
                         if (rawTxt && rawTxt.length < 300 && !seenChoiceTexts.has(rawTxt)) {
                             seenChoiceTexts.add(rawTxt);
-                            choices.push({ html: rawTxt, plain: rawTxt, checked: isChecked, inputType: isRadio ? 'radio' : 'checkbox' });
+                            const checked = isChoiceElChecked(cb) || isChoiceRowSelected(rowContainer);
+                            choices.push({ html: rawTxt, plain: rawTxt, checked, inputType: isRadio ? 'radio' : 'checkbox' });
                             break;
                         }
                         rowContainer = rowContainer.parentNode || rowContainer.host;
@@ -769,7 +816,21 @@
                         const plain = htmlToPlainText(h);
                         if (!plain || seenChoiceTexts.has(plain)) return;
                         seenChoiceTexts.add(plain);
-                        choices.push({ html: h, plain, checked: false, inputType: 'checkbox' });
+
+                        // Walk up to the highest ancestor that still contains only this single choice block
+                        let bestRow = b.parentNode || b.host;
+                        let curr = bestRow;
+                        for (let k = 0; k < 5 && curr && curr !== qRoot; k++) {
+                            const blocksInCurr = queryShadowAll('d2l-html-block', curr);
+                            if (blocksInCurr.length === 1) {
+                                bestRow = curr;
+                                curr = curr.parentNode || curr.host;
+                            } else {
+                                break;
+                            }
+                        }
+                        const checked = isChoiceRowSelected(bestRow);
+                        choices.push({ html: h, plain, checked, inputType: defaultInputType });
                     });
                 }
             }
@@ -944,7 +1005,8 @@
             } else if (q.choices.length > 0) {
                 bodyHtml = `<div class="vm-qa-choices">${q.choices.map(c => `
                     <label class="vm-choice-row ${c.checked ? 'checked' : ''}">
-                        <input type="${c.inputType}" ${c.checked ? 'checked' : ''} disabled />
+                        <input type="${c.inputType}" name="vm-q-${q.qNumber}-choice" ${c.checked ? 'checked' : ''} disabled />
+                        ${c.checked ? '<span style="color:#3fb950;font-weight:bold;">✓</span>' : ''}
                         <span>${c.html}</span>
                     </label>
                 `).join('')}</div>`;
